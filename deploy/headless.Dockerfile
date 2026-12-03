@@ -1,6 +1,6 @@
 # No desktop, display server, microphone device, model download, or account login.
 FROM rust:1.100-slim-bookworm AS build
-RUN apt-get update && apt-get install -y --no-install-recommends cmake g++ git ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends cmake build-essential git ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
@@ -11,7 +11,8 @@ RUN git clone --depth 1 --branch v1.8.3 https://github.com/ggml-org/whisper.cpp.
     cmake --build /whisper/build --parallel 2 --target whisper-cli
 
 FROM python:3.12-slim-bookworm
-RUN python -m venv /opt/piper && /opt/piper/bin/pip install --no-cache-dir piper-tts==1.8.0 && \
+RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 && rm -rf /var/lib/apt/lists/* && \
+    python -m venv /opt/piper && /opt/piper/bin/pip install --no-cache-dir piper-tts==1.8.0 && \
     useradd --uid 10001 --create-home speech && mkdir /data && chown speech:speech /data
 COPY --from=build /build/target/release/open-speech-server /usr/local/bin/
 COPY --from=build /whisper/build/bin/whisper-cli /usr/local/bin/

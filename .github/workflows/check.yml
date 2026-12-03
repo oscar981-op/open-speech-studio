@@ -101,3 +101,33 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8098/ready)" = 503
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8098/v1/terms)" = 401
           curl -fsS -H 'Authorization: Bearer ci-container-test-token-not-a-secret' http://127.0.0.1:8098/v1/terms
+      - name: Run real STT and Dutch TTS in the isolated container
+        run: |
+          mkdir -p "$RUNNER_TEMP/speech-models" "$RUNNER_TEMP/speech-voices" "$RUNNER_TEMP/speech-audio"
+          curl -fL --retry 3 https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin -o "$RUNNER_TEMP/speech-models/ggml-tiny.bin"
+          curl -fL --retry 3 https://huggingface.co/rhasspy/piper-voices/resolve/main/nl/nl_NL/pim/medium/nl_NL-pim-medium.onnx -o "$RUNNER_TEMP/speech-voices/nl_NL-pim-medium.onnx"
+          curl -fL --retry 3 https://huggingface.co/rhasspy/piper-voices/resolve/main/nl/nl_NL/pim/medium/nl_NL-pim-medium.onnx.json -o "$RUNNER_TEMP/speech-voices/nl_NL-pim-medium.onnx.json"
+          curl -fL --retry 3 https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.8.3/samples/jfk.wav -o "$RUNNER_TEMP/speech-audio/jfk.wav"
+          docker run -d --name speech-models -p 127.0.0.1:8098:8098 \
+            -e OPEN_SPEECH_TOKEN=ci-container-test-token-not-a-secret \
+            -e OPEN_SPEECH_MODEL=/models/ggml-tiny.bin \
+            -e OPEN_SPEECH_PIPER_BIN=/opt/piper/bin/piper \
+            -e OPEN_SPEECH_VOICE_MODEL=/voices/nl_NL-pim-medium.onnx \
+            -v "$RUNNER_TEMP/speech-models:/models:ro" \
+            -v "$RUNNER_TEMP/speech-voices:/voices:ro" \
+            -v "$RUNNER_TEMP/speech-audio:/data:ro" speech-headless
+          trap 'docker logs speech-models; docker rm -f speech-models' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8098/ready; then break; fi
+            sleep 1
+          done
+          docker exec speech-models whisper-cli --help
+          docker exec speech-models /opt/piper/bin/piper --help
+          curl -fsS http://127.0.0.1:8098/v1/transcribe \
+            -H 'Authorization: Bearer ci-container-test-token-not-a-secret' -H 'Content-Type: application/json' \
+            -d '{"path":"jfk.wav","language":"en"}' -o "$RUNNER_TEMP/transcript.json"
+          python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); assert "ask not" in data["text"].lower(), data' "$RUNNER_TEMP/transcript.json"
+          curl -fsS http://127.0.0.1:8098/v1/synthesize \
+            -H 'Authorization: Bearer ci-container-test-token-not-a-secret' -H 'Content-Type: application/json' \
+            -d '{"text":"OpenAEC gebruikt Revit en Allplan. IT, IFC en BIM."}' -o "$RUNNER_TEMP/speech.wav"
+          python3 -c 'import wave,sys; w=wave.open(sys.argv[1]); assert w.getnframes()>w.getframerate()' "$RUNNER_TEMP/speech.wav"
