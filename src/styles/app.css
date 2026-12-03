@@ -3290,3 +3290,13 @@ html:has(.dictation-overlay) #app {
 }
 .transcript-warning p { margin: 0 0 6px; }
 .transcript-warning pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+
+.terminology-editor { margin: 20px 0; }
+.terminology-toggle { display: flex; gap: 8px; align-items: center; margin: 12px 0; }
+.terminology-table { border: 1px solid var(--border-color, #666); border-radius: 6px; overflow-x: auto; }
+.terminology-row { display: grid; grid-template-columns: minmax(85px, 1fr) minmax(120px, 2fr) minmax(140px, 2fr); gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--border-color, #666); }
+.terminology-row:last-child { border-bottom: 0; }
+.terminology-row input { width: 100%; min-width: 0; }
+.terminology-header { font-weight: 600; }
+.terminology-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }

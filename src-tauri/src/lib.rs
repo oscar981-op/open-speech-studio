@@ -1,15 +1,7 @@
-/// Debug file logger (eprintln doesn't work for Windows GUI apps)
+/// Diagnostic logging uses the configured logger, never a hard-coded file.
 #[macro_export]
 macro_rules! dbg_log {
-    ($($arg:tt)*) => {{
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true).append(true)
-            .open(r"C:\Users\rickd\oss-debug.txt")
-        {
-            let _ = writeln!(f, "{}", format!($($arg)*));
-        }
-    }};
+    ($($arg:tt)*) => { log::debug!($($arg)*); };
 }
 
 mod app_config;
@@ -140,8 +132,9 @@ async fn get_settings(state: State<'_, AppState>) -> Result<settings::Settings, 
 #[tauri::command]
 async fn save_settings(
     state: State<'_, AppState>,
-    new_settings: settings::Settings,
+    mut new_settings: settings::Settings,
 ) -> Result<(), String> {
+    new_settings.disable_unavailable_features();
     let mut settings = state.settings.lock().map_err(|e| e.to_string())?;
     *settings = new_settings.clone();
     settings::save_settings(&new_settings).map_err(|e| e.to_string())?;
@@ -327,10 +320,14 @@ async fn load_model(state: State<'_, AppState>, model_path: String) -> Result<()
 async fn start_recording(
     state: State<'_, AppState>,
     system_audio: Option<bool>,
+    input_device: Option<String>,
 ) -> Result<(), String> {
+    if input_device.is_some() && *state.is_dictating.lock().map_err(|e| e.to_string())? {
+        return Err("Stop dictation before testing a different microphone".into());
+    }
     let mut is_recording = state.is_recording.lock().map_err(|e| e.to_string())?;
     if *is_recording {
-        return Ok(());
+        return if input_device.is_some() { Err("Stop the current recording before testing a microphone".into()) } else { Ok(()) };
     }
 
     // An online meeting also captures what the machine is playing, so remote
@@ -345,7 +342,7 @@ async fn start_recording(
             } else {
                 audio::CaptureMode::MicOnly
             },
-            input_device: Some(settings.audio_device.clone()),
+            input_device: input_device.clone().or_else(|| Some(settings.audio_device.clone())),
             system_device: Some(settings.system_audio_device.clone()),
         }
     };
@@ -363,6 +360,9 @@ async fn start_recording(
     }
 
     let mut rec = state.recorder.lock().map_err(|e| e.to_string())?;
+    if input_device.is_some() && rec.is_some() {
+        return Err("Stop the current capture before testing another microphone".into());
+    }
     if let Some(recorder) = rec.as_mut() {
         // Recorder already exists (kept alive by active dictation) — drop what
         // is buffered, and open the loopback stream if this meeting wants it.
@@ -847,9 +847,14 @@ async fn add_dictionary_word(
     state: State<'_, AppState>,
     word: String,
     replacement: Option<String>,
+    pronunciation: Option<String>,
 ) -> Result<(), String> {
     let mut dict = state.dictionary.lock().map_err(|e| e.to_string())?;
-    dict.add_word(word, replacement);
+    dict.add_word(word.clone(), replacement);
+    if let Some(spoken) = pronunciation {
+        if spoken.trim().is_empty() { dict.pronunciations.remove(&word); }
+        else { dict.pronunciations.insert(word, spoken.trim().to_owned()); }
+    }
     dictionary::save_dictionary(&dict).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -935,14 +940,17 @@ async fn start_file_job(
     };
 
     // Whisper.cpp only reads WAV 16kHz mono. Convert other formats natively.
-    let actual_file = if file_path.to_lowercase().ends_with(".wav") {
-        file_path.clone()
+    let conversion_dir = if file_path.to_lowercase().ends_with(".wav") {
+        None
     } else {
-        let temp_wav = std::env::temp_dir()
-            .join(format!("oss_convert_{}.wav", &job_id));
-        let temp_path = temp_wav.to_string_lossy().to_string();
+        Some(tempfile::tempdir().map_err(|e| e.to_string())?)
+    };
+    let actual_file = if let Some(dir) = &conversion_dir {
+        let temp_path = dir.path().join("converted.wav").to_string_lossy().to_string();
         convert::to_wav_16k_mono(&file_path, &temp_path)?;
         temp_path
+    } else {
+        file_path.clone()
     };
 
     let mut cmd = Command::new(&transcriber.whisper_bin);
@@ -964,8 +972,6 @@ async fn start_file_job(
     let file_jobs = state.file_jobs.clone();
     let job_id_clone = job_id.clone();
     let language_clone = language.clone();
-    let actual_file_clone = actual_file.clone();
-    let is_temp_file = actual_file != file_path;
 
     // Spawn a thread to read stderr for progress and wait for completion
     std::thread::spawn(move || {
@@ -1012,10 +1018,9 @@ async fn start_file_job(
             jobs.remove(&job_id_clone);
         }
 
-        // Clean up temporary WAV conversion
-        if is_temp_file {
-            let _ = std::fs::remove_file(&actual_file_clone);
-        }
+        // Own the conversion directory through process completion; spawn and
+        // earlier failures also clean it automatically.
+        drop(conversion_dir);
 
         let (text, error) = match (status, stdout_result) {
             (Ok(exit), Ok(Ok(text))) if exit.success() => (text.trim().to_owned(), None),
@@ -1609,7 +1614,7 @@ fn poll_chunk_results(state: State<'_, AppState>) -> Result<Vec<(String, u32, St
     if !results.is_empty() {
         dbg_log!("[DEBUG] poll_chunk_results: returning {} results", results.len());
         for r in &results {
-            dbg_log!("[DEBUG]   chunk {} text='{}'", r.chunk_index.unwrap_or(99), &r.text[..r.text.len().min(50)]);
+            dbg_log!("[DEBUG] chunk {} completed ({} characters)", r.chunk_index.unwrap_or(99), r.text.chars().count());
         }
     }
     Ok(results.iter().map(|r| (

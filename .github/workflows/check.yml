@@ -24,9 +24,11 @@ jobs:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: npm-${{ runner.os }}-
+      - run: node scripts/version.mjs --check
       - run: npm ci
       - run: npm run build
       - run: npx tsc --noEmit
+      - run: node --experimental-strip-types --test scripts/terminology.test.mjs
 
   native:
     name: Native – ${{ matrix.os }}
@@ -65,3 +67,37 @@ jobs:
           cmake --build "$RUNNER_TEMP/whisper/build" --parallel 4 --target whisper-cli
           cp "$RUNNER_TEMP/whisper/build/bin/whisper-cli" bin/whisper-cli-x86_64-unknown-linux-gnu
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
+
+  headless:
+    name: Headless – ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2.9.1
+      - run: cargo test --workspace --locked
+      - run: cargo fmt --all -- --check
+
+  headless-container:
+    name: Headless container
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build CPU image without models or desktop dependencies
+        run: docker build -f deploy/headless.Dockerfile -t speech-headless .
+      - name: Check startup and model readiness separately
+        run: |
+          docker run -d --name speech -p 127.0.0.1:8098:8098 -e OPEN_SPEECH_TOKEN=ci-container-test-token-not-a-secret speech-headless
+          trap 'docker logs speech; docker rm -f speech' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8098/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8098/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8098/ready)" = 503
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8098/v1/terms)" = 401
+          curl -fsS -H 'Authorization: Bearer ci-container-test-token-not-a-secret' http://127.0.0.1:8098/v1/terms

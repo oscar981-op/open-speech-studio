@@ -411,13 +411,20 @@ fn open_input_device(
     host: &cpal::Host,
     configured: Option<&str>,
 ) -> Result<cpal::Device, Box<dyn std::error::Error>> {
-    if let Some(name) = resolve_device_name(configured, &list_input_devices()?) {
+    let available = list_input_devices()?;
+    if let Some(requested) = configured.filter(|name| !name.is_empty() && *name != "default") {
+        if !available.iter().any(|name| name == requested) {
+            return Err(format!("Input device '{requested}' is not available. Reconnect it or select the system default.").into());
+        }
+    }
+    if let Some(name) = resolve_device_name(configured, &available) {
         if let Some(device) = host
             .input_devices()?
             .find(|d| d.name().map(|n| n == name).unwrap_or(false))
         {
             return Ok(device);
         }
+        return Err(format!("Input device '{name}' disconnected before recording started").into());
     }
     host.default_input_device()
         .ok_or_else(|| "No input device available".into())

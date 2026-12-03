@@ -503,6 +503,7 @@ export default function App() {
             isRecording={isRecording()}
             isModelLoaded={canTranscribe()}
             onRecord={handleRecord}
+            onOpenModels={() => setView("models")}
             hotkey={formatBothHotkeys()}
             modelName={settings()?.model_name || ""}
           />

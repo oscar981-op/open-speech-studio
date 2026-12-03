@@ -32,16 +32,20 @@ pub struct Settings {
 
     // Transcription
     #[serde(default = "default_incremental_interval_secs")]
+    #[serde(alias = "incremental_interval")]
     pub incremental_interval_secs: f32,
     #[serde(default = "default_max_workers")]
+    #[serde(alias = "max_parallel_workers")]
     pub max_workers: usize,
     #[serde(default)]
+    #[serde(alias = "auto_correction_llm")]
     pub auto_correct: bool,
     #[serde(default)]
     pub auto_correct_model: String,
 
     // Meeting
     #[serde(default = "default_meeting_save_dir")]
+    #[serde(alias = "meeting_save_directory")]
     pub meeting_save_dir: String,
     #[serde(default)]
     pub speaker_diarization: bool,
@@ -71,6 +75,14 @@ pub struct Settings {
     /// (CUDA PyTorch, serving engine) on the user's machine via pip.
     #[serde(default)]
     pub tts_allow_install: bool,
+}
+
+impl Settings {
+    /// These modules currently have no connected processing pipeline.
+    pub fn disable_unavailable_features(&mut self) {
+        self.auto_correct = false;
+        self.speaker_diarization = false;
+    }
 }
 
 impl Default for Settings {
@@ -111,14 +123,14 @@ impl Default for Settings {
             remote_server_enabled: false,
             tts_enabled: false,
             tts_server_url: String::new(),
-            tts_voice: "chloe".to_string(),
+            tts_voice: "nl_NL-pim-medium".to_string(),
             tts_allow_install: false,
         }
     }
 }
 
 fn default_tts_voice() -> String {
-    "chloe".to_string()
+    "nl_NL-pim-medium".to_string()
 }
 
 fn default_device() -> String {
@@ -291,6 +303,8 @@ pub fn load_settings() -> Result<Settings, Box<dyn std::error::Error>> {
         }
     }
 
+    if settings.tts_voice.is_empty() || settings.tts_voice == "chloe" { settings.tts_voice = default_tts_voice(); }
+    settings.disable_unavailable_features();
     Ok(settings)
 }
 
@@ -299,4 +313,32 @@ pub fn save_settings(settings: &Settings) -> Result<(), Box<dyn std::error::Erro
     let content = serde_json::to_string_pretty(settings)?;
     std::fs::write(path, content)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod compatibility_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_frontend_keys_migrate_to_the_actual_backend_contract() {
+        let mut data = serde_json::to_value(Settings::default()).unwrap();
+        let object = data.as_object_mut().unwrap();
+        for (old, new, value) in [
+            ("incremental_interval", "incremental_interval_secs", serde_json::json!(4.0)),
+            ("max_parallel_workers", "max_workers", serde_json::json!(3)),
+            ("meeting_save_directory", "meeting_save_dir", serde_json::json!("custom-meetings")),
+            ("auto_correction_llm", "auto_correct", serde_json::json!(true)),
+        ] { object.remove(new); object.insert(old.into(), value); }
+        object.insert("speaker_diarization".into(), serde_json::json!(true));
+        let mut settings: Settings = serde_json::from_value(data).unwrap();
+        assert_eq!(settings.incremental_interval_secs, 4.0);
+        assert_eq!(settings.max_workers, 3);
+        assert_eq!(settings.meeting_save_dir, "custom-meetings");
+        assert!(settings.auto_correct);
+        settings.disable_unavailable_features();
+        assert!(!settings.auto_correct && !settings.speaker_diarization);
+        let saved = serde_json::to_value(settings).unwrap();
+        assert!(saved.get("incremental_interval_secs").is_some());
+        assert!(saved.get("incremental_interval").is_none());
+    }
 }

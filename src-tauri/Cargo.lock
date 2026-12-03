@@ -3273,7 +3273,7 @@ dependencies = [
 
 [[package]]
 name = "open-speech-studio"
-version = "0.12.4"
+version = "2026.49.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3294,6 +3294,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "speech-core",
  "symphonia",
  "tauri",
  "tauri-build",
@@ -3304,6 +3305,7 @@ dependencies = [
  "tauri-plugin-shell",
  "tauri-plugin-single-instance",
  "tauri-plugin-store",
+ "tempfile",
  "tiny_http",
  "tokio",
  "url",
@@ -4837,6 +4839,21 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
+]
+
+[[package]]
+name = "speech-core"
+version = "2026.49.0"
+dependencies = [
+ "dirs 5.0.1",
+ "hound",
+ "log",
+ "regex",
+ "regex-lite",
+ "serde",
+ "serde_json",
+ "symphonia",
+ "tempfile",
 ]
 
 [[package]]

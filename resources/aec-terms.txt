@@ -1,5 +1,9 @@
 # Dutch and English AEC vocabulary. Recognition hints; no automatic replacements.
 OpenAEC
+Allplan
+IT
+MCP
+API
 BIM
 IFC
 Revit

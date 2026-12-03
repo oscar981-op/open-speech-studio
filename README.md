@@ -6,7 +6,7 @@ Part of the [OpenAEC Foundation](https://github.com/OpenAEC-Foundation).
 
 ## Features
 
-- **100% Local** — All speech recognition runs on your own computer. No cloud, no subscription, full privacy.
+- **Local processing by default** — Whisper and Piper run on your own computer. Remote transcription and browser-provider recognition are optional. See [data handling](docs/privacy.md).
 - **GPU & CPU** — Works on both GPU (CUDA/Vulkan) and CPU. Choose the model that fits your hardware.
 - **Multilingual** — Supports 99+ languages with automatic language detection.
 - **Dictionary** — Add your own words, names and jargon for better recognition.
@@ -62,7 +62,7 @@ Via the **Models** tab you can download models for speech recognition:
 |-----------|-----------|
 | Framework | [Tauri 2](https://tauri.app) (Rust) |
 | Frontend | [SolidJS](https://solidjs.com) + Vite |
-| AI Model | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) via whisper-rs |
+| AI Model | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) via its CLI |
 | Audio | cpal (Cross-Platform Audio Library) |
 | UI Style | Office-style ribbon (OpenAEC Foundation) |
 
@@ -89,7 +89,7 @@ cargo tauri dev
 cargo tauri build
 
 # With GPU support
-cargo tauri build --features cuda
+# GPU support depends on the configured whisper.cpp build
 ```
 
 ## Architecture
@@ -143,3 +143,35 @@ New dictionaries include Dutch and English AEC terms. Existing users can choose
 words or replacements. The words are passed as bounded recognition hints to the
 local model; they do not translate the recording or train the model. Removing a
 term persists until the user explicitly adds the defaults again.
+
+### Headless, HTTP and MCP
+
+Version 2026.49.0 adds a standalone Rust server, built without Tauri, a display,
+Node.js, a microphone, or account login. It provides actual local Whisper
+speech-to-text and Piper text-to-speech over MCP (stdio or Streamable HTTP)
+and a versioned HTTP API. See [installation and API examples](docs/headless.md).
+
+### Dutch AEC terminology
+
+The shared [terminology table](resources/aec-terminology.json) normalizes
+recognition variants such as `OpenAC` → `OpenAEC` and `Alplan` → `Allplan`.
+Dutch TTS receives `open aa ee see` for OpenAEC and `ie tee` for IT; written
+text remains unchanged. Revit, Allplan, BIM and IFC have Dutch pronunciation
+rules too. Dictionary → AEC terminology lets you disable these rules or save
+custom pronunciations. These are deterministic corrections and recognition
+hints, not a guarantee of perfect recognition for every recording.
+
+For current Dutch Pim/Ronnie voices use Piper ≥1.5; the headless image installs
+Piper 1.8.0. Desktop users can configure a modern executable with
+`OPEN_SPEECH_PIPER_BIN` (see the headless guide). The legacy Windows automatic
+Piper installer predates these voices.
+
+### Release version
+
+Use `node scripts/version.mjs --next` before committing a release. It chooses
+`YYYY.ISO-week.sequence` in UTC, updates the application and internal crates,
+lockfiles and Windows MSI mapping (`year - 2000.week.sequence`). Then tag that
+commit with the displayed `vYYYY.W.N`. CI validates versions and release tags.
+MSI uses the mapped version only; the app, NSIS, other packages and GitHub tag
+keep the full year. A Windows installer build is still required to validate
+packaging/signing before publication.

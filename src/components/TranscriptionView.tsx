@@ -8,6 +8,7 @@ interface TranscriptionViewProps {
   isRecording: boolean;
   isModelLoaded: boolean;
   onRecord: () => void;
+  onOpenModels: () => void;
   hotkey: string;
   modelName: string;
 }
@@ -72,8 +73,8 @@ export default function TranscriptionView(props: TranscriptionViewProps) {
               </div>
             </Show>
             <Show when={!props.isModelLoaded}>
-              <button class="btn btn-primary btn-large" onClick={props.onRecord} disabled>
-                {t("transcription.modelRequired")}
+              <button class="btn btn-primary btn-large" onClick={props.onOpenModels}>
+                {t("transcription.chooseModel")}
               </button>
             </Show>
           </div>

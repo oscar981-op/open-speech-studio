@@ -35,6 +35,7 @@ jobs:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: npm-${{ runner.os }}-
+      - run: node scripts/version.mjs --check
       - run: npm ci
       - run: npm run build
 
@@ -320,12 +321,45 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  headless:
+    needs: [check, plan]
+    name: Headless – ${{ matrix.label }}
+    runs-on: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-target }}
+      - uses: swatinem/rust-cache@v2.9.1
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked -p open-speech-server --target ${{ matrix.rust-target }}
+      - name: Package server (runtimes and models installed separately)
+        shell: bash
+        env:
+          TARGET: ${{ matrix.rust-target }}
+          LABEL: ${{ matrix.label }}
+        run: |
+          mkdir -p headless-package
+          if [ "$RUNNER_OS" = Windows ]; then ext=.exe; else ext=; fi
+          cp "target/$TARGET/release/open-speech-server$ext" headless-package/
+          cp LICENSE docs/headless.md docs/privacy.md headless-package/
+          tar -czf "open-speech-server-$LABEL.tar.gz" -C headless-package .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: open-speech-server-${{ matrix.label }}
+          path: open-speech-server-*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
   # ── 3. Publish draft release ──────────────────────────────
   # Creates a DRAFT so the operator can review/edit notes before going
   # public. Only runs for tag pushes, not manual dispatch.
   publish:
     name: Publish Release
-    needs: build
+    needs: [build, headless]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -346,6 +380,7 @@ jobs:
           find artifacts -name '*.AppImage' -exec cp {} release/ \;
           find artifacts -name '*.deb' -exec cp {} release/ \;
           find artifacts -name '*.rpm' -exec cp {} release/ \;
+          find artifacts -name 'open-speech-server-*.tar.gz' -exec cp {} release/ \;
           ls -la release/
 
       - name: Publish release
@@ -361,4 +396,5 @@ jobs:
             - **Windows:** `.exe` (NSIS installer) / `.msi`
             - **Linux:** `.AppImage` / `.deb` / `.rpm`
             - **macOS:** `.dmg` (`aarch64` for Apple Silicon, `x64` for Intel)
+            - **Headless/MCP:** `open-speech-server-*.tar.gz` (install Whisper/Piper and models separately; see the included guide)
           files: release/*
