@@ -314,30 +314,6 @@ fn apply_context_policy(cmd: &mut Command, prompt: &str) {
     }
 }
 
-#[cfg(test)]
-mod context_tests {
-    use super::*;
-
-    #[test]
-    fn vocabulary_hints_have_a_nonzero_but_bounded_context_budget() {
-        let mut cmd = Command::new("whisper-cli");
-        apply_context_policy(&mut cmd, "BIM, IFC, fundering");
-        let args: Vec<_> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
-        assert!(args.windows(2).any(|w| w == ["--max-context", "64"]));
-        assert!(args.contains(&"--carry-initial-prompt"));
-        assert!(args
-            .windows(2)
-            .any(|w| w == ["--prompt", "BIM, IFC, fundering"]));
-    }
-
-    #[test]
-    fn empty_dictionary_disables_previous_text_without_an_empty_prompt() {
-        let mut cmd = Command::new("whisper-cli");
-        apply_context_policy(&mut cmd, "");
-        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["--max-context", "0"]);
-    }
-}
-
 /// Write f32 samples to a 16-bit PCM WAV file (what whisper.cpp expects).
 fn write_wav(
     path: &Path,
@@ -531,5 +507,29 @@ mod windows_tests {
                 "whisper-cli-cpu.exe"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+
+    #[test]
+    fn vocabulary_hints_have_a_nonzero_but_bounded_context_budget() {
+        let mut cmd = Command::new("whisper-cli");
+        apply_context_policy(&mut cmd, "BIM, IFC, fundering");
+        let args: Vec<_> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert!(args.windows(2).any(|w| w == ["--max-context", "64"]));
+        assert!(args.contains(&"--carry-initial-prompt"));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--prompt", "BIM, IFC, fundering"]));
+    }
+
+    #[test]
+    fn empty_dictionary_disables_previous_text_without_an_empty_prompt() {
+        let mut cmd = Command::new("whisper-cli");
+        apply_context_policy(&mut cmd, "");
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["--max-context", "0"]);
     }
 }

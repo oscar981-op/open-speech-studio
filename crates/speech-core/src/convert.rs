@@ -12,10 +12,20 @@ use symphonia::core::{
 const TARGET_RATE: u32 = 16_000;
 
 pub fn to_wav_16k_mono(input: &str, output: &str) -> Result<(), String> {
-    to_wav_with_deadline(input, output, Duration::from_secs(600))
+    // Desktop imports may be longer than the headless request limit.
+    convert_stream(input, output, Duration::from_secs(600), None)
 }
 
 pub fn to_wav_with_deadline(input: &str, output: &str, timeout: Duration) -> Result<(), String> {
+    convert_stream(input, output, timeout, Some(3600))
+}
+
+fn convert_stream(
+    input: &str,
+    output: &str,
+    timeout: Duration,
+    max_seconds: Option<u64>,
+) -> Result<(), String> {
     let started = Instant::now();
     let path = Path::new(input);
     let file = std::fs::File::open(path).map_err(|e| format!("Cannot open audio: {e}"))?;
@@ -71,6 +81,9 @@ pub fn to_wav_with_deadline(input: &str, output: &str, timeout: Duration) -> Res
     let mut outputs = 0u64;
     let mut previous = 0.0;
     let ratio = rate as f64 / TARGET_RATE as f64;
+    let max_samples = max_seconds
+        .and_then(|seconds| seconds.checked_mul(rate as u64))
+        .unwrap_or(u64::MAX);
     let write = |writer: &mut hound::WavWriter<std::io::BufWriter<std::fs::File>>, value: f32| {
         writer
             .write_sample((value.clamp(-1.0, 1.0) * 32767.0) as i16)
@@ -119,8 +132,10 @@ pub fn to_wav_with_deadline(input: &str, output: &str, timeout: Duration) -> Res
             }
             previous = current;
             samples_seen += 1;
-            if samples_seen > rate as u64 * 3600 {
-                return Err("Audio exceeds the one-hour duration limit".into());
+            if samples_seen > max_samples {
+                return Err(
+                    "Audio exceeds the configured duration limit (headless: one hour)".into(),
+                );
             }
         }
     }
@@ -205,5 +220,41 @@ mod tests {
             .is_err());
             assert_eq!(std::fs::read(output).unwrap(), previous);
         }
+    }
+    #[test]
+    fn duration_cap_is_explicit_and_does_not_limit_desktop_imports() {
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("source.wav");
+        let output = temp.path().join("output.wav");
+        let mut writer = hound::WavWriter::create(
+            &input,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 1000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for _ in 0..2000 {
+            writer.write_sample(5000i16).unwrap();
+        }
+        writer.finalize().unwrap();
+        assert!(convert_stream(
+            input.to_str().unwrap(),
+            output.to_str().unwrap(),
+            Duration::from_secs(5),
+            Some(1)
+        )
+        .is_err());
+        assert!(!output.exists());
+        convert_stream(
+            input.to_str().unwrap(),
+            output.to_str().unwrap(),
+            Duration::from_secs(5),
+            None,
+        )
+        .unwrap();
+        assert_eq!(hound::WavReader::open(output).unwrap().duration(), 32000);
     }
 }
