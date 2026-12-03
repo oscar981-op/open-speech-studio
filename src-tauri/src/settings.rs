@@ -64,7 +64,7 @@ pub struct Settings {
     #[serde(default)]
     pub remote_server_enabled: bool,
 
-    // Text-to-Speech (Higgs Audio v3, local server)
+    // Local text-to-speech (Piper)
     #[serde(default)]
     pub tts_enabled: bool,
     #[serde(default)]

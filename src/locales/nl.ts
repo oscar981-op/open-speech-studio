@@ -722,6 +722,7 @@ const nl: Record<string, string> = {
   "settings.browserSpeechHint": "Optioneel: je browser kan audio naar zijn spraakprovider sturen. Laat uit voor lokale verwerking.",
   "api.browserSpeechOptInRequired": "Geen lokale spraakserver beschikbaar. Browserherkenning kan audio naar een externe provider sturen; schakel dit alleen bewust in bij Instellingen.",
   "tts.modernDutchRuntime": "Pim en Ronnie vereisen Piper 1.5 of nieuwer. Installeer piper-tts==1.8.0 en stel OPEN_SPEECH_PIPER_BIN in op het uitvoerbare bestand voordat je de app start. Zie docs/headless.md.",
+  "api.recordingAlreadyActive": "Stop de huidige opname voordat je een nieuwe opname of microfoontest start.",
 };
 
 export default nl;

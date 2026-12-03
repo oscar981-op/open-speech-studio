@@ -29,7 +29,7 @@ export interface Settings {
   sound_volume?: number;
   remote_server_enabled?: boolean;
   browser_speech_enabled?: boolean;
-  // TTS (Higgs Audio v3, local server)
+  // Local Piper TTS
   tts_enabled?: boolean;
   tts_server_url?: string;
   tts_voice?: string;
@@ -305,6 +305,7 @@ let micAudioCtx: AudioContext | null = null;
 let pcmBuffers: Float32Array[] = [];
 let scriptNode: ScriptProcessorNode | null = null;
 let isServerRecording = false;
+let recordingStarting = false;
 
 // Web Speech API state (fallback)
 let recognition: any = null;
@@ -342,12 +343,14 @@ async function startMic(inputDevice?: string) {
     if (!device) throw new Error(t("micTest.deviceUnavailable"));
     audio = { deviceId: { exact: device.deviceId } };
   }
-  micStream = await navigator.mediaDevices.getUserMedia({ audio });
-  micAudioCtx = new AudioContext();
-  const source = micAudioCtx.createMediaStreamSource(micStream);
-  micAnalyser = micAudioCtx.createAnalyser();
-  micAnalyser.fftSize = 256;
-  source.connect(micAnalyser);
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio });
+    micAudioCtx = new AudioContext();
+    const source = micAudioCtx.createMediaStreamSource(micStream);
+    micAnalyser = micAudioCtx.createAnalyser();
+    micAnalyser.fftSize = 256;
+    source.connect(micAnalyser);
+  } catch (error) { stopMic(); throw error; }
 }
 
 function stopMic() {
@@ -476,14 +479,13 @@ function writeString(view: DataView, offset: number, str: string) {
 
 async function startWebSpeechRecording() {
   if (!currentSettings.browser_speech_enabled) throw new Error(t("api.browserSpeechOptInRequired"));
-  await startMic();
-
   const SpeechRecognition =
     (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
   if (!SpeechRecognition) {
     throw new Error(t("api.speechRecognitionUnavailable"));
   }
+  await startMic();
 
   return new Promise<void>((resolve, reject) => {
     recognizedText = "";
@@ -511,16 +513,18 @@ async function startWebSpeechRecording() {
     };
 
     recognition.onerror = (event: any) => {
-      if (event.error === "not-allowed") {
-        reject(new Error(t("api.microphoneAccessDenied")));
-      }
+      stopMic();
+      recognition = null;
+      reject(new Error(event.error === "not-allowed" ? t("api.microphoneAccessDenied") : t("api.speechRecognitionStartFailed", { error: event.error })));
     };
+    recognition.onend = () => { stopMic(); recognition = null; };
 
     recognition.onstart = () => resolve();
 
     try {
       recognition.start();
     } catch (e) {
+      stopMic(); recognition = null;
       reject(new Error(t("api.speechRecognitionStartFailed", { error: String(e) })));
     }
   });
@@ -633,15 +637,13 @@ const browserApi = {
   },
 
   startRecording: async (_systemAudio?: boolean, inputDevice?: string) => {
+    if (recordingStarting || recognition || isServerRecording || micStream) throw new Error(t("api.recordingAlreadyActive"));
+    recordingStarting = true;
     try {
-      if (await checkServer()) {
-        return startServerRecording(inputDevice);
-      }
-    } catch (_) {
-      // Server failed, fall through to Web Speech
-    }
-    if (inputDevice && inputDevice !== "default") throw new Error(t("micTest.browserDeviceUnsupported"));
-    return startWebSpeechRecording();
+      if (await checkServer()) return await startServerRecording(inputDevice);
+      if (inputDevice && inputDevice !== "default") throw new Error(t("micTest.browserDeviceUnsupported"));
+      return await startWebSpeechRecording();
+    } finally { recordingStarting = false; }
   },
 
   stopRecording: async (): Promise<TranscriptionResult> => {

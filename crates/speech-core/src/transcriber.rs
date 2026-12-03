@@ -152,7 +152,7 @@ impl Transcriber {
         cmd.arg("-f").arg(file_path);
         self.apply_common_args(&mut cmd, language);
 
-        log::info!("Running whisper on file: {:?}", cmd);
+        log::info!("Running whisper file transcription (gpu={})", self.use_gpu);
 
         let output = cmd.output()?;
 
@@ -185,7 +185,7 @@ impl Transcriber {
         cmd.arg("-f").arg(&wav_path);
         self.apply_common_args(&mut cmd, language);
 
-        log::info!("Running whisper (gpu={}): {:?}", self.use_gpu, cmd);
+        log::info!("Running whisper transcription (gpu={})", self.use_gpu);
 
         let output = cmd.output()?;
 
@@ -237,11 +237,7 @@ impl Transcriber {
         cmd.stderr(Stdio::piped());
         cmd.stdout(Stdio::piped());
 
-        log::info!(
-            "Running whisper with progress (gpu={}): {:?}",
-            self.use_gpu,
-            cmd
-        );
+        log::info!("Running whisper with progress (gpu={})", self.use_gpu);
 
         let mut child = cmd.spawn()?;
 

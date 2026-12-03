@@ -61,10 +61,11 @@ pub fn synthesize(
     }
     let output = process::run(cmd, Some(prepared.text.into_bytes()), timeout)?;
     if !output.status.success() {
-        return Err(format!(
-            "Piper failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
+        let diagnostics = String::from_utf8_lossy(&output.stderr);
+        if diagnostics.contains("Phonemes must be one codepoint") {
+            return Err("This voice requires modern Piper (at least 1.5). Install piper-tts==1.8.0 and configure OPEN_SPEECH_PIPER_BIN (desktop) or --piper-bin (headless). See docs/headless.md.".into());
+        }
+        return Err(format!("Piper failed: {diagnostics}"));
     }
     let size = std::fs::metadata(&output_path)
         .map_err(|e| format!("Piper did not create audio: {e}"))?

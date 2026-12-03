@@ -100,7 +100,11 @@ open-speech-studio/
 │   ├── components/         # UI components (Ribbon, Settings, etc.)
 │   ├── lib/                # API bindings
 │   └── styles/             # CSS
-├── src-tauri/              # Rust backend
+├── crates/
+│   ├── speech-core/        # Shared local speech and terminology
+│   └── speech-server/      # Headless MCP and HTTP server
+├── resources/              # Shared AEC hints and pronunciation table
+├── src-tauri/              # Rust desktop backend
 │   └── src/
 │       ├── lib.rs          # Tauri commands & app state
 │       ├── transcriber.rs  # Whisper speech recognition

@@ -1,4 +1,4 @@
-import { createSignal, onMount, For, Show } from "solid-js";
+import { createSignal, onMount, onCleanup, For, Show } from "solid-js";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import terms from "../../resources/aec-terminology.json";
@@ -9,6 +9,15 @@ export default function TerminologyEditor() {
   const [pronunciations, setPronunciations] = createSignal<Record<string, string>>({});
   const [message, setMessage] = createSignal("");
   const [busy, setBusy] = createSignal(false);
+  let disposed = false;
+  let previewAudio: HTMLAudioElement | null = null;
+  let previewUrl: string | null = null;
+  const clearPreview = () => {
+    if (previewAudio) { previewAudio.onended = previewAudio.onerror = null; previewAudio.pause(); previewAudio = null; }
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+    setBusy(false);
+  };
+  onCleanup(() => { disposed = true; clearPreview(); });
   onMount(async () => {
     try {
       const dict = await api.getDictionary();
@@ -29,13 +38,13 @@ export default function TerminologyEditor() {
     setBusy(true);
     try {
       const bytes = await api.ttsSpeak("OpenAEC gebruikt Revit en Allplan. IT, IFC en BIM.");
-      const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "audio/wav" }));
-      const audio = new Audio(url);
-      audio.onended = audio.onerror = () => URL.revokeObjectURL(url);
-      await audio.play();
+      if (disposed) return;
+      previewUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "audio/wav" }));
+      previewAudio = new Audio(previewUrl);
+      previewAudio.onended = previewAudio.onerror = clearPreview;
+      await previewAudio.play();
       setMessage(t("dictionary.previewHint"));
-    } catch (e) { setMessage(`${t("dictionary.previewHint")} ${String(e)}`); }
-    finally { setBusy(false); }
+    } catch (e) { clearPreview(); setMessage(`${t("dictionary.previewHint")} ${String(e)}`); }
   };
   return (
     <section class="terminology-editor" aria-labelledby="terminology-title">

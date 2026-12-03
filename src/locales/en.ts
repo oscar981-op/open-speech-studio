@@ -722,6 +722,7 @@ const en: Record<string, string> = {
   "settings.browserSpeechHint": "Optional: your browser may send audio to its speech provider. Leave off for local processing.",
   "api.browserSpeechOptInRequired": "No local speech server is available. Browser recognition may send audio to an external provider; explicitly enable it in Settings to use it.",
   "tts.modernDutchRuntime": "Pim and Ronnie require Piper 1.5 or newer. Install piper-tts==1.8.0 and set OPEN_SPEECH_PIPER_BIN to its executable before launching the app. See docs/headless.md.",
+  "api.recordingAlreadyActive": "Stop the current recording before starting another recording or microphone test.",
 };
 
 export default en;
