@@ -1,5 +1,5 @@
 export interface TimedSegment { start_ms: number; end_ms: number; text: string }
-export function subtitleText(segments: TimedSegment[] | undefined, format: "srt" | "vtt", mediaDuration: number | undefined): string {
+export function subtitleText(segments: TimedSegment[] | null | undefined, format: "srt" | "vtt", mediaDuration: number | null | undefined): string {
   if (!segments?.length || !Number.isSafeInteger(mediaDuration) || mediaDuration! <= 0) throw new Error("Media timestamps are unavailable");
   let previousEnd = 0;
   const timestamp = (ms: number) => {

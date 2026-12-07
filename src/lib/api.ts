@@ -52,9 +52,9 @@ export interface ModelInfo {
 }
 
 export interface TranscriptionResult {
-  segments?: import("./subtitles").TimedSegment[];
-  media_duration_ms?: number;
-  timing_warning?: string;
+  segments?: import("./subtitles").TimedSegment[] | null;
+  media_duration_ms?: number | null;
+  timing_warning?: string | null;
   text: string;
   original_text?: string;
   repetition_warning?: boolean;

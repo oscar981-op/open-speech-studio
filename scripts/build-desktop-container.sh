@@ -11,7 +11,7 @@ trap 'rm -rf "$speech_context"' EXIT
 cp "$speech_root/packaging/docker/"{Dockerfile,index.html,openaec-start,openaec-gezond} "$speech_context/"
 cp -r "$speech_root/packaging/docker/setup.d" "$speech_context/setup.d"
 mkdir -p "$speech_context/setup.d/runtime"
-speech_member=$(tar -tzf "$speech_server" | rg '^\.?/?open-speech-server$')
+speech_member=$(tar -tzf "$speech_server" | grep -E '^\.?/?open-speech-server$')
 case "$speech_member" in open-speech-server|./open-speech-server) ;; *) echo 'Archive must contain one Linux headless executable' >&2; exit 1 ;; esac
 tar -xzOf "$speech_server" "$speech_member" > "$speech_context/setup.d/runtime/open-speech-server"
 chmod +x "$speech_context/setup.d/runtime/open-speech-server" "$speech_context/setup.d/20-mcp"

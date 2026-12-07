@@ -9,7 +9,7 @@ export default function ReleaseCheck(props: { settings: Settings | null; onSave(
   const automatic=()=>props.settings?.check_updates_enabled??false;
   const check=async(force=false)=>{ setChecking(true);setError("");try{setRelease(await latestRelease(force));}catch(e){setError(String(e));}finally{setChecking(false);} };
 
-  return <section class="about-section">
+  return <section class="about-section about-feature">
     <h3>{t("updates.title")}</h3><p class="setting-hint">{t("updates.disclosure")}</p>
     <button class="btn" disabled={checking()} onClick={()=>check(true)}>{checking()?t("updates.checking"):t("updates.check")}</button>
     <label class="terminology-toggle"><input type="checkbox" checked={automatic()} onChange={async e=>{const enabled=e.target.checked;try{if(!props.settings)return;await props.onSave({...props.settings,check_updates_enabled:enabled});if(enabled)void check();}catch(e){setError(String(e));}}}/>{t("updates.automatic")}</label>

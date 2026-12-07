@@ -22,9 +22,9 @@ interface FileJob {
   language: string;
   durationMs: number;
   originalText?: string;
-  segments?: TimedSegment[];
-  mediaDurationMs?: number;
-  timingWarning?: string;
+  segments?: TimedSegment[] | null;
+  mediaDurationMs?: number | null;
+  timingWarning?: string | null;
   error: string;
   startedAt: number;
   elapsed: number;
@@ -123,9 +123,9 @@ export default function FileTranscriber(props: { initialFilePath?: string | null
         duration_ms: number;
         error: string | null;
         original_text?: string;
-        segments?: TimedSegment[];
-        media_duration_ms?: number;
-        timing_warning?: string;
+        segments?: TimedSegment[] | null;
+        media_duration_ms?: number | null;
+        timing_warning?: string | null;
       }>("file-job-done", (event) => {
         const p = event.payload;
         let finishedJob: FileJob | undefined;

@@ -3314,3 +3314,11 @@ html:has(.dictation-overlay) #app {
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
 
 .managed-titlebar a { display: none; }
+
+.about-feature { padding: 16px; display: grid; gap: 12px; font-size: 13px; line-height: 1.5; }
+.about-feature h3, .about-feature p { margin: 0; }
+.about-feature .setting-hint { color: var(--theme-text); opacity: .85; font-size: 12px; line-height: 1.5; }
+.about-feature .btn { justify-self: start; }
+.about-feature a { color: #ffd08c; }
+:root[data-theme="light"] .about-feature a { color: #875000; }
+:root[data-theme="light"] .titlebar-avatar-signed-out { color: var(--theme-text); border-color: var(--theme-text-muted); }
