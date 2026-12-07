@@ -233,6 +233,7 @@ pub async fn tts_download_voice<R: Runtime>(
     app: tauri::AppHandle<R>,
     voice_id: String,
 ) -> Result<(), String> {
+    if crate::settings::managed_mode() { return Err("Voice downloads are disabled in managed mode; install a voice and runtime in the deployment image".into()); }
     let def = voice_def(&voice_id).ok_or("Unknown voice")?;
     ensure_binary(&app).await?;
 

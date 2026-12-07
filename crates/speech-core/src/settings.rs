@@ -3,6 +3,9 @@ use std::path::PathBuf;
 /// Get all directories where models could be stored.
 fn get_model_search_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
+    if let Some(directory) = std::env::var_os("OPENAEC_MODELS_DIR") {
+        dirs.push(PathBuf::from(directory));
+    }
 
     // 1. Next to the executable (installed app)
     if let Ok(exe) = std::env::current_exe() {

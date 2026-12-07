@@ -17,6 +17,7 @@ pub fn run(
     input: Option<Vec<u8>>,
     timeout: Duration,
 ) -> Result<Output, String> {
+    crate::transcriber::suppress_loader_dialogs();
     command.stdin(if input.is_some() {
         Stdio::piped()
     } else {

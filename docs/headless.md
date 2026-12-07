@@ -1,4 +1,4 @@
-# Headless speech server (2026.49.0)
+# Headless speech server (2026.50.0)
 
 The `open-speech-server` binary shares conversion, terminology, Whisper and
 Piper code with the desktop. It runs without Tauri, a display, microphone,
@@ -150,7 +150,7 @@ accepts `text` and optional `language` to preview pronunciation separately.
 ## Container on a separate machine
 
 ```sh
-docker build -f deploy/headless.Dockerfile -t open-speech-headless:2026.49.0 .
+docker build -f deploy/headless.Dockerfile -t open-speech-headless:2026.50.0 .
 # Set OPEN_SPEECH_TOKEN securely in the current environment first.
 docker run --rm -p 127.0.0.1:8098:8098 \
   -e OPEN_SPEECH_TOKEN \
@@ -160,7 +160,7 @@ docker run --rm -p 127.0.0.1:8098:8098 \
   -v /srv/speech/models:/models:ro \
   -v /srv/speech/voices:/voices:ro \
   -v /srv/speech/audio:/data:ro \
-  open-speech-headless:2026.49.0
+  open-speech-headless:2026.50.0
 ```
 
 The image builds CPU-only Whisper and the Rust server, installs Piper 1.8.0,
@@ -197,6 +197,13 @@ SPEECH_TEST_OUTPUT_WAV=/tmp/dutch-terms.wav \
   real_speech_to_text_and_audio_content_through_mcp -- --ignored
 ```
 
-This release does not provide diarization, live audio streaming, SRT/VTT
-segments, LLM rewriting, remote model downloads, or an account-service adapter.
+This release does not provide diarization, live audio streaming, LLM rewriting, remote model downloads, or an account-service adapter.
 Those parts of the broader headless issue remain follow-up work.
+
+## Timed results and native SDK
+
+STT now returns `segments` (`start_ms`, `end_ms`, `text`) and
+`media_duration_ms`. Offsets come from Whisper's JSON output, not wall-clock or
+inference time. Invalid timing produces `segments: null` and `timing_warning`;
+plain text remains available. The file-transcription UI exports SRT/WebVTT only
+when timing is available. See [the C SDK](native-sdk.md) for native integration.

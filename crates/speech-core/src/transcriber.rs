@@ -80,8 +80,16 @@ impl Transcriber {
 
     /// Apply common whisper.cpp arguments to a command.
     pub fn apply_common_args(&self, cmd: &mut Command, language: &str) {
+        self.apply_args(cmd, language, false);
+    }
+    pub fn apply_timed_args(&self, cmd: &mut Command, language: &str) {
+        self.apply_args(cmd, language, true);
+    }
+    fn apply_args(&self, cmd: &mut Command, language: &str, timed: bool) {
         cmd.arg("-m").arg(&self.model_path);
-        cmd.arg("--no-timestamps");
+        if !timed {
+            cmd.arg("--no-timestamps");
+        }
 
         // CUDA build uses GPU by default; pass --no-gpu to force CPU
         if !self.use_gpu {

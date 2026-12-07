@@ -65,6 +65,8 @@ pub struct AppState {
     settings: Arc<Mutex<settings::Settings>>,
     dictionary: Arc<Mutex<dictionary::Dictionary>>,
     is_recording: Arc<Mutex<bool>>,
+    recording_finishing: Arc<std::sync::atomic::AtomicBool>,
+    recording_worker: Arc<tokio::sync::Mutex<()>>,
     is_dictating: Arc<Mutex<bool>>,
     /// Active file transcription jobs: job_id -> child PID (for cancellation)
     file_jobs: Arc<Mutex<HashMap<String, u32>>>,
@@ -135,10 +137,20 @@ async fn save_settings(
     mut new_settings: settings::Settings,
 ) -> Result<(), String> {
     new_settings.disable_unavailable_features();
+    new_settings.apply_runtime_overrides();
     let mut settings = state.settings.lock().map_err(|e| e.to_string())?;
     *settings = new_settings.clone();
     settings::save_settings(&new_settings).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[tauri::command]
+fn get_startup_file() -> Option<String> {
+    let path = std::env::var_os("OPENAEC_OPEN").map(std::path::PathBuf::from)
+        .or_else(|| std::env::args_os().skip(1).map(std::path::PathBuf::from).find(|p| p.is_file()))?;
+    let path = path.canonicalize().ok()?;
+    if !path.is_file() || (settings::managed_mode() && !path.starts_with("/openaec")) { return None; }
+    Some(path.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -178,6 +190,7 @@ async fn download_model(
 ) -> Result<String, String> {
     let filename = format!("ggml-{}.bin", model_name);
 
+    if settings::managed_mode() { return Err("Model downloads are disabled in managed mode; mount models using OPENAEC_MODELS_DIR".into()); }
     // Skip download if a real model already exists anywhere (config dir, bundled, etc.)
     if let Some(existing) = settings::find_model_file(&filename) {
         return Ok(existing.to_string_lossy().to_string());
@@ -326,6 +339,7 @@ async fn start_recording(
         return Err("Stop dictation before testing a different microphone".into());
     }
     let mut is_recording = state.is_recording.lock().map_err(|e| e.to_string())?;
+    if state.recording_finishing.load(std::sync::atomic::Ordering::SeqCst) { return Err("The previous recording is still being finalized".into()); }
     if *is_recording {
         return if input_device.is_some() { Err("Stop the current recording before testing a microphone".into()) } else { Ok(()) };
     }
@@ -392,17 +406,21 @@ async fn stop_recording(
     // Take audio + flip the is_recording flag inside a scope so all
     // MutexGuards are released before we hit any `.await` below — std
     // MutexGuard isn't `Send` and tauri commands require Send futures.
+    state.recording_finishing.compare_exchange(false, true, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst)
+        .map_err(|_| "A recording is already being finalized")?;
+    let _finishing = FinishingRecording(state.recording_finishing.clone());
     let audio_data = {
         let mut is_recording = state.is_recording.lock().map_err(|e| e.to_string())?;
         if !*is_recording {
             return Err("Not recording".to_string());
         }
 
+        *is_recording = false;
         let mut rec = state.recorder.lock().map_err(|e| e.to_string())?;
         let data = if is_dictating {
             // Dictation still using the recorder — just take the main buffer
             let recorder = rec.as_ref().ok_or("No recorder")?;
-            recorder.take_buffer()
+            recorder.take_final_buffer()
         } else {
             // No dictation — destroy recorder as before
             let mut recorder = rec.take().ok_or("No recorder")?;
@@ -413,8 +431,14 @@ async fn stop_recording(
         data
     };
 
+    let _worker = state.recording_worker.clone().lock_owned().await;
+    transcribe_recorded_audio(&app, &state, audio_data).await
+}
+
+async fn transcribe_recorded_audio(app: &tauri::AppHandle, state: &AppState, audio_data: Vec<f32>) -> Result<TranscriptionResult, String> {
     let settings = state.settings.lock().map_err(|e| e.to_string())?.clone();
 
+    if audio_data.is_empty() { return Ok(TranscriptionResult { text: String::new(), original_text: None, repetition_warning: false, language: settings.language.clone(), duration_ms: 0 }); }
     let start = std::time::Instant::now();
     let mut text = if settings.remote_server_enabled {
         let (t, _lang) =
@@ -425,9 +449,9 @@ async fn stop_recording(
             let guard = state.transcriber.lock().map_err(|e| e.to_string())?;
             guard.as_ref().ok_or("Model not loaded")?.clone()
         };
-        transcriber
-            .transcribe(&audio_data, &settings.language)
-            .map_err(|e| e.to_string())?
+        let language = settings.language.clone();
+        tokio::task::spawn_blocking(move || transcriber.transcribe(&audio_data, &language).map_err(|e| e.to_string()))
+            .await.map_err(|e| e.to_string())??
     };
     let duration_ms = start.elapsed().as_millis() as u64;
 
@@ -447,6 +471,33 @@ async fn stop_recording(
         duration_ms,
     })
 }
+
+/// Snapshot the mixed timeline without closing either live capture stream.
+#[tauri::command]
+async fn capture_recording_segment(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<TranscriptionResult, String> {
+    let _worker = state.recording_worker.clone().try_lock_owned().map_err(|_| "Previous segment is still processing; capture continues in the bounded buffer")?;
+    let audio_data = {
+        let recording = state.is_recording.lock().map_err(|e| e.to_string())?;
+        if !*recording { return Err("Not recording".into()); }
+        let recorder = state.recorder.lock().map_err(|e| e.to_string())?;
+        recorder.as_ref().ok_or("No recorder")?.take_buffer()
+    };
+    transcribe_recorded_audio(&app, &state, audio_data).await
+}
+
+#[derive(Serialize)]
+struct RecordingCaptureStatus { recording: bool, buffered_samples: usize, overflowed: bool, error: Option<String> }
+#[tauri::command]
+fn get_recording_capture_status(state: State<'_, AppState>) -> Result<RecordingCaptureStatus, String> {
+    let recording = *state.is_recording.lock().map_err(|e| e.to_string())?;
+    let recorder = state.recorder.lock().map_err(|e| e.to_string())?;
+    let (buffered_samples, overflowed) = recorder.as_ref().map(|r| r.buffer_status()).unwrap_or((0, false));
+    let error = recorder.as_ref().and_then(|r| r.capture_error());
+    Ok(RecordingCaptureStatus { recording, buffered_samples, overflowed, error })
+}
+
+struct FinishingRecording(Arc<std::sync::atomic::AtomicBool>);
+impl Drop for FinishingRecording { fn drop(&mut self) { self.0.store(false, std::sync::atomic::Ordering::SeqCst); } }
 
 #[tauri::command]
 async fn get_recording_status(state: State<'_, AppState>) -> Result<bool, String> {
@@ -878,6 +929,9 @@ pub struct FileJobProgress {
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct FileJobResult {
+    pub segments: Option<Vec<speech_core::subtitles::TimedSegment>>,
+    pub media_duration_ms: Option<u64>,
+    pub timing_warning: Option<String>,
     pub job_id: String,
     pub text: String,
     pub language: String,
@@ -939,24 +993,17 @@ async fn start_file_job(
         )
     };
 
-    // Whisper.cpp only reads WAV 16kHz mono. Convert other formats natively.
-    let conversion_dir = if file_path.to_lowercase().ends_with(".wav") {
-        None
-    } else {
-        Some(tempfile::tempdir().map_err(|e| e.to_string())?)
-    };
-    let actual_file = if let Some(dir) = &conversion_dir {
-        let temp_path = dir.path().join("converted.wav").to_string_lossy().to_string();
-        convert::to_wav_16k_mono(&file_path, &temp_path)?;
-        temp_path
-    } else {
-        file_path.clone()
-    };
-
+    // Every input is converted to a private 16 kHz WAV, which also supplies
+    // the real media duration for validating Whisper's segment offsets.
+    let conversion_dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let actual_file = conversion_dir.path().join("converted.wav");
+    convert::to_wav_16k_mono(&file_path, actual_file.to_str().ok_or("Invalid audio path")?)?;
+    let media_duration_ms = speech_core::subtitles::wav_duration_ms(&actual_file)?;
+    let output_base = conversion_dir.path().join("transcript");
     let mut cmd = Command::new(&transcriber.whisper_bin);
     cmd.arg("-f").arg(&actual_file);
-    transcriber.apply_common_args(&mut cmd, &language);
-    // No --output-txt: do not create files next to the user's media.
+    transcriber.apply_timed_args(&mut cmd, &language);
+    cmd.args(["--output-json", "--output-file"]).arg(&output_base);
     cmd.stderr(Stdio::piped());
     cmd.stdout(Stdio::piped());
 
@@ -1018,8 +1065,9 @@ async fn start_file_job(
             jobs.remove(&job_id_clone);
         }
 
-        // Own the conversion directory through process completion; spawn and
-        // earlier failures also clean it automatically.
+        let timing = std::fs::read(output_base.with_extension("json")).map_err(|e| format!("Media timestamps unavailable: {e}"))
+            .and_then(|bytes| speech_core::subtitles::parse_whisper(&bytes, media_duration_ms, &dict));
+        let (segments, timing_warning) = match timing { Ok(segments) => (Some(segments), None), Err(error) => (None, Some(error)) };
         drop(conversion_dir);
 
         let (text, error) = match (status, stdout_result) {
@@ -1028,6 +1076,7 @@ async fn start_file_job(
             (Err(e), _) => (String::new(), Some(format!("Process error: {e}"))),
             _ => (String::new(), Some("Cannot read transcription output".into())),
         };
+        let text = speech_core::subtitles::plain_stdout(&text);
         let (cleaned, repetition_warning) = transcript::remove_repetition_loops(&text);
         let original_text = repetition_warning.then_some(text);
         let text = dict.apply_corrections(&cleaned);
@@ -1035,6 +1084,7 @@ async fn start_file_job(
         let _ = app.emit(
             "file-job-done",
             FileJobResult {
+                segments, media_duration_ms: Some(media_duration_ms), timing_warning,
                 job_id: job_id_clone,
                 text,
                 language: language_clone,
@@ -1100,6 +1150,8 @@ fn start_remote_file_job(
         let _ = app.emit(
             "file-job-done",
             FileJobResult {
+                segments: None, media_duration_ms: None,
+                timing_warning: Some("The configured remote service does not return media timestamps".into()),
                 job_id,
                 text,
                 language: lang_out,
@@ -1782,6 +1834,8 @@ pub fn run() {
             settings: Arc::new(Mutex::new(settings)),
             dictionary: Arc::new(Mutex::new(dictionary)),
             is_recording: Arc::new(Mutex::new(false)),
+            recording_finishing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            recording_worker: Arc::new(tokio::sync::Mutex::new(())),
             is_dictating: Arc::new(Mutex::new(false)),
             file_jobs: Arc::new(Mutex::new(HashMap::new())),
             source_window: Arc::new(Mutex::new(0)),
@@ -1794,6 +1848,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_settings,
+            get_startup_file,
             save_settings,
             get_available_models,
             download_model,
@@ -1801,6 +1856,8 @@ pub fn run() {
             load_model,
             start_recording,
             stop_recording,
+            capture_recording_segment,
+            get_recording_capture_status,
             get_recording_status,
             start_dictation,
             stop_dictation,

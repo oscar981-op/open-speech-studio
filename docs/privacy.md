@@ -1,4 +1,4 @@
-# Data handling in Open Speech Studio 2026.49.0
+# Data handling in Open Speech Studio 2026.50.0
 
 This describes the implementation and its technical limits. It is not a
 privacy policy for a particular organization or a certification of compliance.
@@ -16,7 +16,9 @@ WAV input: dictation and meeting chunks are written into an OS temporary
 directory named with the `tempfile` crate's random prefix, with a
 `recording.wav` file. Job directories are removed when processing ends,
 including ordinary subprocess failures. File transcription also converts input
-to a temporary 16 kHz WAV before recognition. Piper writes a temporary
+to a temporary 16 kHz WAV before recognition. Timed file/headless transcription also writes private temporary Whisper JSON
+containing recognized text and media offsets; it is removed with the job directory.
+Piper writes a temporary
 `speech.wav` that is read into the app's audio player and removed afterward.
 There is currently **no memory-only switch** for local Whisper/Piper processing.
 A crash, forced kill or machine failure may leave temporary files; deleting a
@@ -59,14 +61,28 @@ network connections:
 | Browser recognition explicitly enabled | The browser's speech engine may send audio to its own provider. Provider behavior is outside this app. |
 | External links opened by the user | The chosen website in the user's browser |
 
-The automatic Web Speech fallback is disabled by default in 2026.49.0. If the
+An optional release check contacts `api.github.com` for public release metadata.
+Manual checks are explicit; startup checks default off and cache for 24 hours.
+No audio or transcript is included. Managed deployments disable these checks.
+
+Daily usage totals (`oss_usage_stats_v1`) store dates, word counts, audio and
+processing durations and recording counts in localStorage. They contain no
+transcript text. Data outside the last 30 calendar days is pruned on read/update;
+closing the application does not run a background deletion service. The UI can
+clear these totals. These statistics are not uploaded.
+
+Continuous meeting segments stay in RAM while earlier segments are processed.
+The retained mixed timeline is bounded to 35 minutes. Overflow or stream failure
+ends capture with a visible status; it does not silently grow the buffer or
+start persistent audio recording.
+
+The automatic Web Speech fallback is disabled by default in 2026.50.0. If the
 older browser helper is unavailable, the UI now explains that enabling browser
 recognition can send audio externally. This does not affect the desktop's
 local Whisper path. Google Fonts requests were removed; the UI uses its local
 font stack.
 
-The checked application source has no telemetry/crash-reporting client or
-automatic update-check plugin. Dependencies, the OS, browsers, and explicitly
+The checked application source has no telemetry or crash-reporting client. Dependencies, the OS, browsers, and explicitly
 opened external services are separate from that statement. An existing signed-in
 session may trigger account refresh; sign out and block outbound network at
 the deployment boundary if strict offline operation is required.

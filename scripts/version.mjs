@@ -38,7 +38,7 @@ for (const file of ['Cargo.toml', 'src-tauri/Cargo.toml']) {
   files.set(file, read(file).replace(/^version = "[^"]+"$/m, `version = "${version}"`));
 }
 for (const file of ['Cargo.lock', 'src-tauri/Cargo.lock']) {
-  files.set(file, read(file).replace(/(name = "(?:open-speech-server|open-speech-studio|speech-core)"\nversion = ")[^"]+"/g, `$1${version}"`));
+  files.set(file, read(file).replace(/(name = "(?:open-speech-server|open-speech-studio|speech-core|speech-ffi)"\nversion = ")[^"]+"/g, `$1${version}"`));
 }
 if (mode === '--check') {
   for (const [file, expected] of files) {

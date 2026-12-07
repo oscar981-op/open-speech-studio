@@ -4,6 +4,7 @@ pub mod dictionary;
 pub mod process;
 pub mod service;
 pub mod settings;
+pub mod subtitles;
 pub mod terminology;
 pub mod transcriber;
 pub mod transcript;

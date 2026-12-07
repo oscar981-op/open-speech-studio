@@ -2,6 +2,7 @@ import aecTermRules from "../../resources/aec-terminology.json";
 import { normalizeAec, replaceDictionary } from "./terminology";
 import aecTermsText from "../../resources/aec-terms.txt?raw";
 export interface Settings {
+  managed_mode?: boolean;
   language: string;
   ui_language: string;
   model_name: string;
@@ -28,6 +29,7 @@ export interface Settings {
   sound_pack?: string;
   sound_volume?: number;
   remote_server_enabled?: boolean;
+  check_updates_enabled?: boolean;
   browser_speech_enabled?: boolean;
   // Local Piper TTS
   tts_enabled?: boolean;
@@ -50,6 +52,9 @@ export interface ModelInfo {
 }
 
 export interface TranscriptionResult {
+  segments?: import("./subtitles").TimedSegment[];
+  media_duration_ms?: number;
+  timing_warning?: string;
   text: string;
   original_text?: string;
   repetition_warning?: boolean;
@@ -144,6 +149,7 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
 
 const tauriApi = {
   getSettings: () => tauriInvoke<Settings>("get_settings"),
+  getStartupFile: () => tauriInvoke<string | null>("get_startup_file"),
   saveSettings: (settings: Settings) => tauriInvoke<void>("save_settings", { newSettings: settings }),
   getAvailableModels: () => tauriInvoke<ModelInfo[]>("get_available_models"),
   downloadModel: (modelName: string) => tauriInvoke<string>("download_model", { modelName }),
@@ -152,6 +158,8 @@ const tauriApi = {
   startRecording: (systemAudio?: boolean, inputDevice?: string) =>
     tauriInvoke<void>("start_recording", { systemAudio: systemAudio ?? false, inputDevice: inputDevice ?? null }),
   stopRecording: () => tauriInvoke<TranscriptionResult>("stop_recording"),
+  captureRecordingSegment: () => tauriInvoke<TranscriptionResult>("capture_recording_segment"),
+  getRecordingCaptureStatus: () => tauriInvoke<{ recording: boolean; buffered_samples: number; overflowed: boolean; error?: string | null }>("get_recording_capture_status"),
   getRecordingStatus: () => tauriInvoke<boolean>("get_recording_status"),
   startDictation: () => tauriInvoke<string>("start_dictation"),
   stopDictationSync: () => tauriInvoke<TranscriptionResult>("stop_dictation_sync"),
@@ -306,6 +314,9 @@ let pcmBuffers: Float32Array[] = [];
 let scriptNode: ScriptProcessorNode | null = null;
 let isServerRecording = false;
 let recordingStarting = false;
+let recordingFinishing = false;
+let browserBufferOverflow = false;
+let serverSegmentBusy = false;
 
 // Web Speech API state (fallback)
 let recognition: any = null;
@@ -370,6 +381,7 @@ function stopMic() {
 async function startServerRecording(inputDevice?: string) {
   await startMic(inputDevice);
   pcmBuffers = [];
+  browserBufferOverflow = false;
   isServerRecording = true;
   recordingStartTime = Date.now();
 
@@ -377,20 +389,22 @@ async function startServerRecording(inputDevice?: string) {
   scriptNode = micAudioCtx!.createScriptProcessor(4096, 1, 1);
   const source = micAudioCtx!.createMediaStreamSource(micStream!);
   scriptNode.onaudioprocess = (e) => {
-    if (!isServerRecording) return;
+    if (!isServerRecording || browserBufferOverflow) return;
     const input = e.inputBuffer.getChannelData(0);
+    const buffered = pcmBuffers.reduce((sum, buffer) => sum + buffer.length, 0);
+    if (buffered + input.length > micAudioCtx!.sampleRate * 35 * 60) { browserBufferOverflow = true; return; }
     pcmBuffers.push(new Float32Array(input));
   };
   source.connect(scriptNode);
   scriptNode.connect(micAudioCtx!.destination);
 }
 
-async function stopServerRecording(): Promise<TranscriptionResult> {
+async function transcribeServerRecording(final: boolean): Promise<TranscriptionResult> {
   const durationMs = Date.now() - recordingStartTime;
-  isServerRecording = false;
+  if (final) isServerRecording = false;
 
-  // Disconnect script node
-  if (scriptNode) {
+  // Disconnect only on explicit Stop, never between meeting segments.
+  if (final && scriptNode) {
     scriptNode.disconnect();
     scriptNode = null;
   }
@@ -420,7 +434,8 @@ async function stopServerRecording(): Promise<TranscriptionResult> {
   // Build WAV file
   const wavBuffer = createWavBuffer(pcm16, targetRate);
 
-  stopMic();
+  if (final) stopMic();
+  if (!pcm16.length) return { text: "", language: currentSettings.language, duration_ms: 0 };
 
   // Send to local server
   const res = await fetch(`${SERVER_URL}/api/transcribe?lang=${currentSettings.language}`, {
@@ -551,6 +566,7 @@ async function stopWebSpeechRecording(): Promise<TranscriptionResult> {
 
 const browserApi = {
   getSettings: () => Promise.resolve({ ...currentSettings }),
+  getStartupFile: () => Promise.resolve(null as string | null),
 
   saveSettings: (settings: Settings) => {
     currentSettings = { ...settings };
@@ -637,7 +653,7 @@ const browserApi = {
   },
 
   startRecording: async (_systemAudio?: boolean, inputDevice?: string) => {
-    if (recordingStarting || recognition || isServerRecording || micStream) throw new Error(t("api.recordingAlreadyActive"));
+    if (recordingFinishing || recordingStarting || recognition || isServerRecording || micStream) throw new Error(t("api.recordingAlreadyActive"));
     recordingStarting = true;
     try {
       if (await checkServer()) return await startServerRecording(inputDevice);
@@ -647,12 +663,19 @@ const browserApi = {
   },
 
   stopRecording: async (): Promise<TranscriptionResult> => {
-    if (isServerRecording) {
-      return stopServerRecording();
-    }
-    return stopWebSpeechRecording();
+    recordingFinishing = true;
+    try { return await (isServerRecording ? transcribeServerRecording(true) : stopWebSpeechRecording()); }
+    finally { recordingFinishing = false; }
   },
 
+  captureRecordingSegment: async (): Promise<TranscriptionResult> => {
+    if (!isServerRecording) throw new Error(t("meeting.segmentNeedsLocal"));
+    if (serverSegmentBusy) throw new Error(t("meeting.processingBehind"));
+    serverSegmentBusy = true;
+    try { return await transcribeServerRecording(false); }
+    finally { serverSegmentBusy = false; }
+  },
+  getRecordingCaptureStatus: () => Promise.resolve({ recording: recognition !== null || isServerRecording, buffered_samples: pcmBuffers.reduce((sum,b) => sum + b.length, 0), overflowed: browserBufferOverflow, error: null as string | null }),
   getRecordingStatus: () => Promise.resolve(recognition !== null || isServerRecording),
   startDictation: async (): Promise<string> => {
     await browserApi.startRecording();

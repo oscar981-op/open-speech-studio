@@ -150,7 +150,7 @@ term persists until the user explicitly adds the defaults again.
 
 ### Headless, HTTP and MCP
 
-Version 2026.49.0 adds a standalone Rust server, built without Tauri, a display,
+The prepared version adds a standalone Rust server, built without Tauri, a display,
 Node.js, a microphone, or account login. It provides actual local Whisper
 speech-to-text and Piper text-to-speech over MCP (stdio or Streamable HTTP)
 and a versioned HTTP API. See [installation and API examples](docs/headless.md).
@@ -179,3 +179,48 @@ commit with the displayed `vYYYY.W.N`. CI validates versions and release tags.
 MSI uses the mapped version only; the app, NSIS, other packages and GitHub tag
 keep the full year. A Windows installer build is still required to validate
 packaging/signing before publication.
+
+### Subtitle export and meeting capture
+
+Local file transcription can export TXT, SRT or WebVTT using validated Whisper
+media offsets. Missing timing keeps TXT available and disables subtitle export.
+Automatic meeting segments snapshot buffers while capture continues; processing
+is serialized, memory is bounded, and Stop finishes accepted segments and the
+last tail. Errors and processing backpressure remain visible.
+
+### Native library
+
+The [C SDK](docs/native-sdk.md) exposes the shared core as a DLL/shared library
+with a stateless JSON ABI. Models and runtimes are installed separately.
+
+### Docker desktop (SuperCloud)
+
+The [streamed desktop image](packaging/docker/README.md) is separate from the
+headless CPU image. It installs the release's amd64 DEB and matching MCP binary,
+then streams the GUI through noVNC. The image is not yet published; after a
+maintainer publishes a signed release, the intended launch command is:
+
+```sh
+docker run --rm -p 127.0.0.1:3000:3000 -v /srv/speech/files:/openaec \
+  -v speech-config:/config ghcr.io/openaec-foundation/open-speech-studio:latest
+```
+
+The publication workflow runs after a release is published, tests the stream,
+records idle memory and signs/attests the image with an SBOM. The workflow is
+prepared here; this does not assert an image has already been published.
+`OPENAEC_BEHEERD=1` disables own login/downloads/update checks. Configure
+`OPENAEC_TAAL` (or `OPENAEC_LANG`), `OPENAEC_THEME`, `OPENAEC_MODELS_DIR` and
+optional `OPENAEC_OPEN` below `/openaec`. Models in the DEB are used by default.
+MCP listens on loopback port 8098 inside the image. For internal-network access,
+set `OPENAEC_MCP_BIND=0.0.0.0:8098` and a strong `OPEN_SPEECH_TOKEN`; put it behind
+the platform's authenticated proxy. TTS additionally requires a mounted local
+Piper runtime and voice configuration. noVNC does not forward the browser's
+microphone; use file transcription/MCP uploads or a configured audio source.
+Linux ARM64 installers are built separately; the desktop image targets amd64.
+
+### Version status and local statistics
+
+About → Version and updates checks the official GitHub release. Automatic
+checks are opt-in. The screen identifies development builds ahead of the latest
+published version. About also shows local daily usage totals; settings offer
+light and dark appearance. See [data handling](docs/privacy.md).

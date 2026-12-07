@@ -1032,7 +1032,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "open-speech-server"
-version = "2026.49.0"
+version = "2026.50.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1697,7 +1697,7 @@ dependencies = [
 
 [[package]]
 name = "speech-core"
-version = "2026.49.0"
+version = "2026.50.0"
 dependencies = [
  "dirs",
  "hound",
@@ -1709,6 +1709,16 @@ dependencies = [
  "symphonia",
  "tempfile",
  "uuid",
+]
+
+[[package]]
+name = "speech-ffi"
+version = "2026.50.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "speech-core",
 ]
 
 [[package]]

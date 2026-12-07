@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
+    #[serde(default, skip_deserializing)]
+    pub managed_mode: bool,
     pub language: String,
     #[serde(default = "default_ui_language")]
     pub ui_language: String,
@@ -63,6 +65,8 @@ pub struct Settings {
     // toggle is a user choice.
     #[serde(default)]
     pub remote_server_enabled: bool,
+    #[serde(default)]
+    pub check_updates_enabled: bool,
 
     // Local text-to-speech (Piper)
     #[serde(default)]
@@ -77,7 +81,21 @@ pub struct Settings {
     pub tts_allow_install: bool,
 }
 
+pub fn managed_mode() -> bool { std::env::var("OPENAEC_BEHEERD").as_deref() == Ok("1") }
+
 impl Settings {
+    pub fn apply_runtime_overrides(&mut self) {
+        self.apply_managed_options(managed_mode(), std::env::var("OPENAEC_TAAL").or_else(|_| std::env::var("OPENAEC_LANG")).ok().as_deref(), std::env::var("OPENAEC_THEME").ok().as_deref());
+    }
+    fn apply_managed_options(&mut self, enabled: bool, language: Option<&str>, theme: Option<&str>) {
+        self.managed_mode = enabled;
+        if !enabled { return; }
+        self.remote_server_enabled = false;
+        self.check_updates_enabled = false;
+        self.tts_allow_install = false;
+        if let Some(language) = language.filter(|v| matches!(*v, "nl"|"en"|"de"|"fr"|"es"|"tr"|"pt"|"it"|"pl"|"cs"|"da"|"sv"|"no"|"fi"|"el"|"hu"|"ro"|"uk"|"ru"|"zh"|"ja"|"ko"|"bg"|"hr"|"sk")) { self.ui_language = language.into(); self.language = language.into(); }
+        if let Some(theme) = theme.filter(|v| matches!(*v, "light"|"dark")) { self.theme = theme.into(); }
+    }
     /// These modules currently have no connected processing pipeline.
     pub fn disable_unavailable_features(&mut self) {
         self.auto_correct = false;
@@ -90,13 +108,14 @@ impl Default for Settings {
         // Auto-detect bundled model
         let (model_name, model_path) = find_bundled_model();
 
-        Self {
+        let mut settings = Self {
+            managed_mode: false,
             language: "auto".to_string(),
             ui_language: "en".to_string(),
             model_name,
             model_path,
             use_gpu: true,
-            hotkey: "Ctrl+Super".to_string(),
+            hotkey: if cfg!(windows) { "Ctrl+Super" } else { "Ctrl+Shift+Space" }.to_string(),
             hotkey_mode: "hold".to_string(),
             auto_paste: true,
             auto_enter: false,
@@ -121,11 +140,14 @@ impl Default for Settings {
             sound_pack: "retro".to_string(),
             sound_volume: 0.7,
             remote_server_enabled: false,
+            check_updates_enabled: false,
             tts_enabled: false,
             tts_server_url: String::new(),
             tts_voice: "nl_NL-pim-medium".to_string(),
             tts_allow_install: false,
-        }
+        };
+        settings.apply_runtime_overrides();
+        settings
     }
 }
 
@@ -207,6 +229,7 @@ fn find_bundled_model() -> (String, String) {
 /// Get all directories where models could be stored.
 fn get_model_search_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
+    if let Some(directory) = std::env::var_os("OPENAEC_MODELS_DIR") { dirs.push(PathBuf::from(directory)); }
 
     // 1. Next to the executable (installed app)
     if let Ok(exe) = std::env::current_exe() {
@@ -303,8 +326,10 @@ pub fn load_settings() -> Result<Settings, Box<dyn std::error::Error>> {
         }
     }
 
+    if !cfg!(windows) && settings.hotkey == "Ctrl+Super" { settings.hotkey = "Ctrl+Shift+Space".into(); }
     if settings.tts_voice.is_empty() || settings.tts_voice == "chloe" { settings.tts_voice = default_tts_voice(); }
     settings.disable_unavailable_features();
+    settings.apply_runtime_overrides();
     Ok(settings)
 }
 
@@ -341,4 +366,14 @@ mod compatibility_tests {
         assert!(saved.get("incremental_interval_secs").is_some());
         assert!(saved.get("incremental_interval").is_none());
     }
+    #[test]
+    fn managed_options_disable_account_uploads_updates_and_installation() {
+        let mut settings = Settings::default();
+        settings.remote_server_enabled=true; settings.check_updates_enabled=true; settings.tts_allow_install=true;
+        settings.apply_managed_options(true,Some("nl"),Some("light"));
+        assert!(settings.managed_mode);
+        assert!(!settings.remote_server_enabled && !settings.check_updates_enabled && !settings.tts_allow_install);
+        assert_eq!(settings.ui_language,"nl"); assert_eq!(settings.theme,"light");
+    }
+
 }

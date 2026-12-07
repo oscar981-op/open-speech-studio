@@ -258,11 +258,22 @@ async fn real_speech_to_text_and_audio_content_through_mcp() {
         .await
         .unwrap();
     assert_ne!(result.is_error, Some(true), "{result:?}");
-    assert!(result.structured_content.unwrap()["text"]
+    let transcript = result.structured_content.unwrap();
+    assert!(transcript["text"]
         .as_str()
         .unwrap()
         .to_lowercase()
         .contains("ask not"));
+    assert!(
+        transcript["segments"]
+            .as_array()
+            .is_some_and(|s| !s.is_empty()),
+        "{transcript}"
+    );
+    assert!(transcript["media_duration_ms"].as_u64().unwrap() > 10000);
+    if let Ok(path) = std::env::var("SPEECH_TEST_TRANSCRIPT_JSON") {
+        std::fs::write(path, serde_json::to_vec_pretty(&transcript).unwrap()).unwrap();
+    }
     let result = client
         .call_tool(call(
             "speech_synthesize",

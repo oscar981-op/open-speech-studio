@@ -189,7 +189,7 @@ export default function SettingsPanel(props: SettingsPanelProps) {
       {/* ── General ── */}
       <div class="settings-tab-content" style={{ display: tab() === "general" ? "block" : "none" }}>
         <div class="settings-section">
-          <div class="setting-row">
+          <div class="setting-row" style={{display: props.settings?.managed_mode ? "none" : undefined}}>
             <label>{t("settings.remoteServerEnabled")}</label>
             <div class="toggle-group">
               <label
@@ -251,6 +251,7 @@ export default function SettingsPanel(props: SettingsPanelProps) {
             </div>
           </Show>
 
+          <div class="setting-row"><label>{t("settings.theme")}</label><select value={props.settings?.theme || "dark"} onChange={e=>autoSave({theme:e.target.value})}><option value="dark">{t("settings.dark")}</option><option value="light">{t("settings.light")}</option></select></div>
           <div class="setting-row">
             <label>{t("settings.uiLanguage")}</label>
             <select

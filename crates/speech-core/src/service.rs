@@ -44,6 +44,9 @@ pub struct SpeechService {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Transcription {
+    pub segments: Option<Vec<crate::subtitles::TimedSegment>>,
+    pub media_duration_ms: Option<u64>,
+    pub timing_warning: Option<String>,
     pub text: String,
     pub original_text: String,
     pub language: String,
@@ -122,7 +125,12 @@ impl SpeechService {
         )?;
         let mut command = Command::new(binary);
         command.arg("-f").arg(&wav);
-        transcriber.apply_common_args(&mut command, language);
+        let media_duration_ms = crate::subtitles::wav_duration_ms(&wav)?;
+        let output_base = temp.path().join("transcript");
+        command
+            .args(["--output-json", "--output-file"])
+            .arg(&output_base);
+        transcriber.apply_timed_args(&mut command, language);
         let output = process::run(
             command,
             None,
@@ -141,6 +149,16 @@ impl SpeechService {
             .map_err(|e| format!("Invalid transcript encoding: {e}"))?
             .trim()
             .to_owned();
+        let timing = std::fs::read(output_base.with_extension("json"))
+            .map_err(|e| format!("Media timestamps unavailable: {e}"))
+            .and_then(|bytes| {
+                crate::subtitles::parse_whisper(&bytes, media_duration_ms, &self.dictionary)
+            });
+        let (segments, timing_warning) = match timing {
+            Ok(segments) => (Some(segments), None),
+            Err(error) => (None, Some(error)),
+        };
+        let raw = crate::subtitles::plain_stdout(&raw);
         let (cleaned, repetition_warning) = transcript::remove_repetition_loops(&raw);
         let normalized = if self.dictionary.aec_terms_enabled {
             crate::terminology::normalize(&cleaned)
@@ -151,6 +169,9 @@ impl SpeechService {
             }
         };
         Ok(Transcription {
+            segments,
+            media_duration_ms: Some(media_duration_ms),
+            timing_warning,
             text: self.dictionary.apply_corrections(&normalized.text),
             original_text: raw,
             language: language.into(),

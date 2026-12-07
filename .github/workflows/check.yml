@@ -28,7 +28,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx tsc --noEmit
-      - run: node --experimental-strip-types --test scripts/terminology.test.mjs
+      - run: node --experimental-strip-types --test scripts/*.test.mjs
 
   native:
     name: Native – ${{ matrix.os }}
@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        os: [ubuntu-22.04, windows-latest, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -65,8 +65,18 @@ jobs:
           git clone --depth 1 --branch v1.8.3 https://github.com/ggml-org/whisper.cpp.git "$RUNNER_TEMP/whisper"
           cmake -S "$RUNNER_TEMP/whisper" -B "$RUNNER_TEMP/whisper/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF
           cmake --build "$RUNNER_TEMP/whisper/build" --parallel 4 --target whisper-cli
-          cp "$RUNNER_TEMP/whisper/build/bin/whisper-cli" bin/whisper-cli-x86_64-unknown-linux-gnu
+          speech_target=$(rustc -vV | sed -n "s/^host: //p")
+          cp "$RUNNER_TEMP/whisper/build/bin/whisper-cli" "bin/whisper-cli-$speech_target"
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
+      - name: Build Linux desktop package
+        if: runner.os == 'Linux'
+        run: npm run tauri build -- --bundles deb
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: desktop-deb-${{ runner.arch }}
+          path: src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
       - name: Verify year-week MSI packaging
         if: runner.os == 'Windows'
         run: npm run tauri build -- --bundles msi
@@ -84,6 +94,26 @@ jobs:
       - uses: swatinem/rust-cache@v2.9.1
       - run: cargo test --workspace --locked
       - run: cargo fmt --all -- --check
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: cargo build --release --locked -p speech-ffi
+        env:
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+      - run: python scripts/test-native-sdk.py target/release
+      - name: Package server for desktop-container verification
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          cargo build --release --locked -p open-speech-server -p speech-ffi
+          cc crates/speech-ffi/examples/smoke.c -Icrates/speech-ffi/include -Ltarget/release -lspeech_studio -Wl,-rpath,"$PWD/target/release" -o "$RUNNER_TEMP/speech-ffi-smoke"
+          "$RUNNER_TEMP/speech-ffi-smoke"
+          tar -czf headless-Linux.tar.gz -C target/release open-speech-server
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'ubuntu-22.04'
+        with:
+          name: headless-container-server
+          path: headless-Linux.tar.gz
+          if-no-files-found: error
 
   headless-container:
     name: Headless container
@@ -134,3 +164,32 @@ jobs:
             -H 'Authorization: Bearer ci-container-test-token-not-a-secret' -H 'Content-Type: application/json' \
             -d '{"text":"OpenAEC gebruikt Revit en Allplan. IT, IFC en BIM."}' -o "$RUNNER_TEMP/speech.wav"
           python3 -c 'import wave,sys; w=wave.open(sys.argv[1]); assert w.getnframes()>w.getframerate()' "$RUNNER_TEMP/speech.wav"
+
+  desktop-container:
+    name: Streamed desktop container
+    needs: [native, headless]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-deb-X64
+          path: desktop-assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: headless-container-server
+          path: server-assets
+      - name: Build the release-package-based desktop image
+        run: |
+          speech_deb=$(find desktop-assets -name '*.deb' -print -quit)
+          bash scripts/build-desktop-container.sh "$speech_deb" server-assets/headless-Linux.tar.gz speech-desktop:test "$(node -p 'require("./package.json").version')"
+      - name: Verify window stream, health, user and idle memory
+        run: bash packaging/docker/test-container.sh speech-desktop:test /usr/bin/open-speech-studio docker-test
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: desktop-container-proof
+          path: docker-test/
